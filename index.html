@@ -497,17 +497,32 @@ async function findDriveFile() {
 async function loadFromDrive() {
   setSyncStatus('syncing', 'Chargement…');
   driveFileId = await findDriveFile();
-  if (!driveFileId) { setSyncStatus('ok', 'Connecté'); return; }
+  if (!driveFileId) {
+    // Rien sur Drive — on pousse ce qu'on a localement
+    setSyncStatus('ok', 'Connecté');
+    if (clothes.length > 0) await saveToDrive();
+    return;
+  }
   const r = await fetch('https://www.googleapis.com/drive/v3/files/' + driveFileId + '?alt=media', {
     headers: { Authorization: 'Bearer ' + accessToken }
   });
   if (!r.ok) throw new Error('load');
-  const data = await r.json();
-  if (Array.isArray(data)) {
-    clothes = data;
+  const payload = await r.json();
+  // Support ancien format (array direct) et nouveau format (objet avec timestamp)
+  const driveClothes = Array.isArray(payload) ? payload : (payload.clothes || []);
+  const driveTs = Array.isArray(payload) ? 0 : (payload.ts || 0);
+  const localTs = parseInt(localStorage.getItem('garderobe_ts') || '0');
+  if (driveTs >= localTs) {
+    // Drive est plus récent — on écrase le local
+    clothes = driveClothes;
+    localStorage.setItem('garderobe_ts', driveTs);
     saveLocal();
     renderCatalogue();
     renderMix();
+    showToast('✓ Données chargées depuis Drive');
+  } else {
+    // Local est plus récent — on pousse vers Drive
+    await saveToDrive();
   }
   setSyncStatus('ok', 'Synchronisé');
 }
@@ -516,7 +531,9 @@ async function saveToDrive() {
   if (!accessToken) return;
   setSyncStatus('syncing', 'Sauvegarde…');
   try {
-    const body = JSON.stringify(clothes);
+    const ts = Date.now();
+    localStorage.setItem('garderobe_ts', ts);
+    const body = JSON.stringify({ clothes, ts });
     const blob = new Blob([body], { type: 'application/json' });
 
     if (!driveFileId) { driveFileId = await findDriveFile(); }
