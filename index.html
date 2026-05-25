@@ -421,15 +421,32 @@ function initGoogleAuth() {
 }
 
 function tryAutoSignIn() {
-  const saved = localStorage.getItem('gd_token');
-  if (saved) {
-    accessToken = saved;
-    setSyncStatus('syncing', 'Connexion…');
-    loadFromDrive().catch(() => {
-      accessToken = null;
-      localStorage.removeItem('gd_token');
-      setSyncStatus('off', 'Non connecté');
+  // Token Google expiré — on force une reconnexion silencieuse via prompt:none
+  const wasConnected = localStorage.getItem('gd_was_connected');
+  if (!wasConnected) return;
+  setSyncStatus('syncing', 'Reconnexion…');
+  try {
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPES,
+      prompt: '',
+      callback: async (resp) => {
+        if (resp.error) {
+          setSyncStatus('off', 'Non connecté');
+          showToast('Clique pour te reconnecter à Drive', false);
+          return;
+        }
+        accessToken = resp.access_token;
+        try {
+          await loadFromDrive();
+        } catch(e) {
+          setSyncStatus('error', 'Erreur sync');
+        }
+      }
     });
+    client.requestAccessToken();
+  } catch(e) {
+    setSyncStatus('off', 'Non connecté');
   }
 }
 
@@ -438,7 +455,7 @@ function handleSyncClick() {
     if (confirm('Se déconnecter de Google Drive ?')) {
       accessToken = null;
       driveFileId = null;
-      localStorage.removeItem('gd_token');
+      localStorage.removeItem('gd_was_connected');
       setSyncStatus('off', 'Non connecté');
       showToast('Déconnecté de Google Drive');
     }
@@ -454,14 +471,14 @@ function signInWithGoogle() {
     callback: async (resp) => {
       if (resp.error) { showToast('Connexion annulée', true); return; }
       accessToken = resp.access_token;
-      localStorage.setItem('gd_token', accessToken);
-      setSyncStatus('syncing', 'Connexion…');
+      localStorage.setItem('gd_was_connected', '1');
+      setSyncStatus('syncing', 'Chargement Drive…');
       try {
         await loadFromDrive();
         showToast('✓ Connecté à Google Drive');
       } catch(e) {
         setSyncStatus('ok', 'Connecté');
-        await saveToDrive();
+        if (clothes.length > 0) await saveToDrive();
       }
     }
   });
